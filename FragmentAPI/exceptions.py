@@ -108,6 +108,51 @@ class PaidMessageLimitError(FragmentAPIError):
     MINIMUM_REQUIRED = "Recipient minimum purchase limit: {error}"
 
 
+class BelowMinimumError(PaidMessageLimitError):
+    """Fragment rejected a value below its minimum."""
+
+    def __init__(self, message: str, *, minimum: int | None = None) -> None:
+        super().__init__(message)
+        self.minimum = minimum
+
+
+class AboveMaximumError(FragmentAPIError):
+    """Fragment rejected a value above its maximum."""
+
+    def __init__(self, message: str, *, maximum: int | None = None) -> None:
+        super().__init__(message)
+        self.maximum = maximum
+
+
+class AmountError(FragmentAPIError):
+    """Fragment returned an amount range."""
+
+    def __init__(self, message: str, *, minimum: int | None = None, maximum: int | None = None) -> None:
+        super().__init__(message)
+        self.minimum = minimum
+        self.maximum = maximum
+
+
+class InvalidPackageError(FragmentAPIError):
+    """Fragment rejected the selected Stars package."""
+
+
+class InvoiceExpiredError(TransactionError):
+    """An invoice expired during link preparation or before broadcast."""
+
+
+class SessionExpiredError(FragmentAPIError):
+    """Fragment requires a connected wallet session."""
+
+
+class WalletAlreadyLinkedError(FragmentAPIError):
+    """Fragment reports that the wallet is already linked to an account."""
+
+
+class ServerError(FragmentAPIError):
+    """Fragment explicitly returned a server error."""
+
+
 class ConfirmationTimeout(TransactionError):
     """The transaction or service receipt remains unconfirmed."""
 

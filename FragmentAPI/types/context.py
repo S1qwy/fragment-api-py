@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import AbstractAsyncContextManager
-from typing import Any, Callable, Protocol
+from typing import Any, Awaitable, Callable, Protocol
 from curl_cffi import requests
 from ton_core import MnemonicType
 from FragmentAPI.types import constants as C
@@ -26,6 +26,7 @@ class ClientContext(Protocol):
     gas_reserve_nanoton: int
     payment_storage: PaymentStorage
     wallet_lock_factory: Callable[[str], AbstractAsyncContextManager[None]]
+    on_transfer_prepared: Callable[[M.PreparedTransaction], Awaitable[None]] | None
     _flow_lock: asyncio.Lock
     _wallet_lock: asyncio.Lock
     _session: requests.AsyncSession | None

@@ -6,17 +6,26 @@ import asyncio
 import json
 import re
 import time
+from html import unescape
 from typing import Any
 from urllib.parse import urlsplit
 
 from curl_cffi import requests
 
 from FragmentAPI.exceptions import (
+    AboveMaximumError,
     AlreadySubscribedError,
+    AmountError,
+    BelowMinimumError,
     FragmentAPIError,
     FragmentPageError,
+    InvalidPackageError,
+    InvoiceExpiredError,
     PaidMessageLimitError,
     ParseError,
+    ServerError,
+    SessionExpiredError,
+    WalletAlreadyLinkedError,
 )
 from FragmentAPI.types.constants import (
     BASE_HEADERS,
@@ -28,6 +37,11 @@ from FragmentAPI.types.constants import (
 from FragmentAPI.utils.proxy import build_curl_proxy_args
 
 HASH_RE = re.compile(r"/api\?hash=([a-fA-F0-9]+)")
+_LIMIT_NUMBER = r"[0-9]+(?:[ ,\u00a0\u202f][0-9]{3})*"
+_INVOICE_LINK_METHODS = frozenset({
+    "getBuyStarsLink", "getGiftPremiumLink", "getGiveawayStarsLink",
+    "getGiveawayPremiumLink", "getAdsRechargeLink", "getGatewayRechargeLink",
+})
 
 
 def build_headers(page_url: str = FRAGMENT_BASE_URL) -> dict[str, str | None]:
@@ -68,15 +82,42 @@ def parse_json_response(response: Any, context: str) -> dict[str, Any]:
         ) from exc
 
 
-def raise_api_error(result: dict[str, Any]) -> None:
+def _limit_value(value: str | None) -> int | None:
+    return int(re.sub(r"[^0-9]", "", value)) if value else None
+
+
+def raise_api_error(result: dict[str, Any], *, method: str | None = None) -> None:
     """Map known Fragment failures before callers inspect recipient or invoice fields."""
+    if result.get("need_ton"):
+        raise SessionExpiredError("Fragment requires a connected TON wallet. Refresh stel_ton_token.")
     error = result.get("error")
     if not error:
         return
-    text = str(error)
+    text = unescape(str(error))
     lowered = text.casefold()
     if "already subscribed" in lowered:
         raise AlreadySubscribedError(AlreadySubscribedError.PREMIUM_ACTIVE)
+    if method == "linkWallet" and "already linked" in lowered:
+        raise WalletAlreadyLinkedError(text)
+    if method in _INVOICE_LINK_METHODS and ("session expired" in lowered or "invoice expired" in lowered):
+        raise InvoiceExpiredError(text)
+    if "select one of the star packages" in lowered:
+        raise InvalidPackageError(text)
+    if "server error" in lowered:
+        raise ServerError(text)
+    if "you can buy a minimum of" in lowered:
+        minimum = re.search(rf"minimum of\s+({_LIMIT_NUMBER})", lowered)
+        raise BelowMinimumError(text, minimum=_limit_value(minimum[1] if minimum else None))
+    if "you can buy up to" in lowered or "you can choose up to" in lowered:
+        maximum = re.search(rf"up to\s+({_LIMIT_NUMBER})", lowered)
+        raise AboveMaximumError(text, maximum=_limit_value(maximum[1] if maximum else None))
+    if "enter amount from" in lowered:
+        limits = re.search(rf"enter amount from\s+({_LIMIT_NUMBER})\s+to\s+({_LIMIT_NUMBER})", lowered)
+        raise AmountError(
+            text,
+            minimum=_limit_value(limits[1] if limits else None),
+            maximum=_limit_value(limits[2] if limits else None),
+        )
     if "minimum" in lowered and "star" in lowered:
         raise PaidMessageLimitError(
             PaidMessageLimitError.MINIMUM_REQUIRED.format(error=text)

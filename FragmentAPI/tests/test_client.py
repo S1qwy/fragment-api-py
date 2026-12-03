@@ -1,11 +1,56 @@
 """Client capability and lifecycle tests without live payments."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 import pytest
 
 from FragmentAPI import FragmentClient
-from FragmentAPI.exceptions import ConfigurationError
+from FragmentAPI.exceptions import ConfigurationError, ParseError
+from FragmentAPI.types.constants import MY_ASSETS_PAGE
+
+
+async def test_owned_assets_use_numeric_type_and_paginate() -> None:
+    row = '<tr class="tm-row-selectable"><td><a href="/gift/example-{}"><span class="tm-value">Example #{}</span></a></td></tr>'
+    first, second = row.format(1, 1), row.format(2, 2)
+    async with FragmentClient(cookies={"stel_ssid": "ssid", "stel_dt": "0", "stel_token": "token"}) as client:
+        client._page = AsyncMock(return_value={"h": "", "s": {"tonRate": 2}})
+        client._api = AsyncMock(side_effect=[
+            {"items": [{"html": first}], "next_offset_id": "opaque"},
+            {"items": [{"html": first}, {"html": second}], "next_offset_id": False},
+        ])
+        result = await client.get_my_assets("gifts")
+        assert [item.slug for item in result.items] == ["gift/example-1", "gift/example-2"]
+        assert result.total_count == 2 and result.gram_rate == 2
+        assert client._api.await_args_list == [
+            call("getAssetsList", {"type": 5, "offset_id": 0}, MY_ASSETS_PAGE),
+            call("getAssetsList", {"type": 5, "offset_id": "opaque"}, MY_ASSETS_PAGE),
+        ]
+
+
+async def test_owned_assets_reject_repeated_cursor() -> None:
+    async with FragmentClient(cookies={"stel_ssid": "ssid", "stel_dt": "0", "stel_token": "token"}) as client:
+        client._page = AsyncMock(return_value={"h": ""})
+        client._api = AsyncMock(return_value={"items": [], "next_offset_id": "opaque"})
+        with pytest.raises(ParseError, match="repeated"):
+            await client.get_my_assets()
+        assert client._api.await_count == 2
+
+
+async def test_gift_list_uses_api_cursor_and_rejects_unknown_views() -> None:
+    row = (
+        '<tr class="tm-row-selectable"><td><a href="/gift/example-1?view=list">'
+        '<div class="tm-value">Example #1</div></a></td>'
+        '<td><div class="tm-value icon-ton">1.123456789</div></td></tr>'
+    )
+    async with FragmentClient() as client:
+        client._search = AsyncMock(return_value=({"next_offset_id": "44"}, row))
+        with pytest.raises(ConfigurationError, match="Gift view"):
+            await client.search_gifts(view="attributes")
+        client._search.assert_not_awaited()
+        result = await client.search_gifts(view="list")
+        assert result.next_offset == 44
+        assert result.items[0]["slug"] == "gift/example-1"
+        assert result.items[0]["price"] == "1.123456789"
 
 
 @pytest.mark.parametrize(

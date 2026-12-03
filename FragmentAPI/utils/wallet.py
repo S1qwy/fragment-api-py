@@ -29,6 +29,7 @@ from tonutils.exceptions import ProviderResponseError, RunGetMethodError
 from FragmentAPI.exceptions import (
     BroadcastUncertainError,
     ConfigurationError,
+    InvoiceExpiredError,
     TransactionError,
     WalletError,
 )
@@ -419,7 +420,7 @@ async def execute_prepared(
     payer = _raw_address(account["address"])
     async with client._wallet_lock, client.wallet_lock_factory(payer):
         if prepared.valid_until <= int(time.time()):
-            raise TransactionError("Prepared transaction has expired.")
+            raise InvoiceExpiredError("Prepared transaction has expired.")
         if len(prepared.messages) > WALLET_MAX_MESSAGES[client.wallet_version]:
             raise TransactionError("Prepared message count exceeds wallet capacity.")
         intent = prepared.req_id or json.dumps(
@@ -448,6 +449,10 @@ async def execute_prepared(
                     "The payer has an unresolved payment; reconcile it before sending another one.",
                     operation_id=pending.operation_id,
                 )
+        if client.on_transfer_prepared is not None:
+            await client.on_transfer_prepared(prepared.model_copy(deep=True))
+            if prepared.valid_until <= int(time.time()):
+                raise InvoiceExpiredError("Prepared transaction expired during review.")
         async with _make_ton_client(client) as ton:
             wallet, _, _, _ = WALLET_CLASSES[client.wallet_version].from_mnemonic(
                 client=ton, mnemonic=client.seed, mnemonic_type=client.mnemonic_type
@@ -495,7 +500,7 @@ async def execute_prepared(
             if not identifier or not boc:
                 raise TransactionError("The signed wallet message has no recoverable hash or BOC.")
             if prepared.valid_until <= int(time.time()):
-                raise TransactionError("Prepared transaction expired while signing.")
+                raise InvoiceExpiredError("Prepared transaction expired while signing.")
             receipt = TransactionResult(
                 tx_hash=identifier, boc=boc, status="unknown", operation_id=operation_id,
                 seqno_before=seqno, balance_before=balance / NANO_PER_TON,

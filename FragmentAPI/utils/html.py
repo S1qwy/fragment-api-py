@@ -257,11 +257,13 @@ def _row_status(row: Any) -> str | None:
     return None
 
 
-def parse_auction_rows(html: str) -> list[dict[str, Any]]:
+def parse_auction_rows(
+    html: str, *, prefixes: tuple[str, ...] = ("username", "number"),
+) -> list[dict[str, Any]]:
     """Parse username and number rows from full tables or bare row fragments."""
     items: list[dict[str, Any]] = []
     for row in _tree(html).css("tr.tm-row-selectable"):
-        _, slug = _asset_link(row, ("username", "number"))
+        _, slug = _asset_link(row, prefixes)
         if slug is None:
             continue
         name = _first(row, ".table-cell-value.tm-value", ".tm-value")
@@ -281,7 +283,7 @@ def parse_listing_offset(html: str) -> str | None:
 
 
 def parse_gift_items(html: str) -> tuple[list[dict[str, Any]], int | None]:
-    """Parse gift cards without merging mobile and desktop status labels."""
+    """Parse gift cards or table rows while retaining the listing cursor."""
     tree = _tree(html)
     items: list[dict[str, Any]] = []
     for card in tree.css("a.tm-grid-item"):
@@ -305,7 +307,7 @@ def parse_gift_items(html: str) -> tuple[list[dict[str, Any]], int | None]:
         })
     cursor = _offset(tree)
     numeric_cursor = int(cursor) if cursor and cursor.isdigit() else None
-    return items, numeric_cursor
+    return items or parse_auction_rows(html, prefixes=("gift",)), numeric_cursor
 
 
 def _heading_matches(node: Any, title: str) -> bool:
@@ -812,7 +814,9 @@ def parse_assign_accounts(html: str) -> tuple[list[TelegramAccount], bool]:
     return list(accounts.values()), "don't display on telegram" in text
 
 
-def parse_my_assets(html: str, item_type: str) -> tuple[list[MyAsset], int]:
+def parse_my_assets(
+    html: str, item_type: str, *, rows_html: str = "",
+) -> tuple[list[MyAsset], int]:
     """Read owned assets, assignment names, and the requested tab's total."""
     tree = _tree(html)
     prefix = _ASSET_PREFIXES.get(item_type)
@@ -820,10 +824,11 @@ def parse_my_assets(html: str, item_type: str) -> tuple[list[MyAsset], int]:
         return [], 0
     accounts, _ = parse_assign_accounts(html)
     names = {account.id: account.name for account in accounts}
-    items: list[MyAsset] = []
-    for row in tree.css("tr.tm-row-selectable"):
+    items: dict[str, MyAsset] = {}
+    rows = (_tree(rows_html) if rows_html else tree).css("tr.tm-row-selectable")
+    for row in rows:
         _, slug = _asset_link(row, (prefix,))
-        if slug is None:
+        if slug is None or slug in items:
             continue
         assigned = _attr(row, "data-assigned-to") or _attr(
             row.css_first("[data-assigned-to]"), "data-assigned-to"
@@ -832,7 +837,7 @@ def parse_my_assets(html: str, item_type: str) -> tuple[list[MyAsset], int]:
         assigned_name = names.get(assigned) or _words(assigned_node) or None
         if item_type == "gifts" and assigned_node is not None and not assigned_name:
             assigned_name = "Wallet"
-        items.append(MyAsset(
+        items[slug] = MyAsset(
             item_type=item_type,
             slug=slug,
             name=_account_name(row, slug, item_type),
@@ -840,9 +845,9 @@ def parse_my_assets(html: str, item_type: str) -> tuple[list[MyAsset], int]:
             image_url=_image(row) if item_type == "gifts" else None,
             assigned_to=assigned or None,
             assigned_name=assigned_name,
-        ))
+        )
     total = _tab_total(tree, item_type, bids=False)
-    return items, total if total is not None else len(items)
+    return list(items.values()), total if total is not None else len(items)
 
 
 def parse_sessions(html: str) -> list[SessionInfo]:

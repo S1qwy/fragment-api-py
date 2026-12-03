@@ -66,6 +66,12 @@ Operate user-owned assets, listings, offers, assignments, withdrawals, and sessi
 </tr>
 </table>
 
+## Release 14.6.0
+
+`get_my_assets()` loads all pages of owned assets through Fragment's current API. `search_gifts(view="list")` supports table listings alongside `view="grid"`. Known Fragment errors now expose typed exceptions with numeric limits when available.
+
+Set `on_transfer_prepared` to an async callback to review automatic payments before signing. The callback receives a copy of `PreparedTransaction`. Raise an exception to stop the payment before the journal entry and broadcast. See [payment review](https://github.com/S1qwy/fragment-api-py/wiki/Purchases-and-Giveaways#review-before-signing).
+
 ## Gram Earnings top-ups removed
 
 Fragment removed Telegram account balance top-ups. The SDK removes `purchase("ton", ...)`, Gram top-up batch items, and `get_ads_topup_recipient()`. Stars, Premium, Ads account recharge and Gateway retain their own workflows. Past top-up records remain available through `get_topup_history()`.
@@ -118,16 +124,16 @@ Constructing a client without cookies is supported for offline validation and wa
 Install from GitHub using a pinned release commit. This is the recommended source.
 
 ```sh
-python -m pip install "fragment-api-py @ git+https://github.com/S1qwy/fragment-api-py.git@v14.5.0"
+python -m pip install "fragment-api-py @ git+https://github.com/S1qwy/fragment-api-py.git@v14.6.0"
 ```
 
 With uv:
 
 ```sh
-uv add "fragment-api-py @ git+https://github.com/S1qwy/fragment-api-py.git@v14.5.0"
+uv add "fragment-api-py @ git+https://github.com/S1qwy/fragment-api-py.git@v14.6.0"
 ```
 
-[PyPI](https://pypi.org/project/fragment-api-py/14.5.0/) is also available. Pin the known release with `python -m pip install "fragment-api-py==14.5.0"`.
+[PyPI](https://pypi.org/project/fragment-api-py/14.6.0/) is also available. Pin the known release with `python -m pip install "fragment-api-py==14.6.0"`.
 
 Optional integrations:
 

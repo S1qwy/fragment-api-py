@@ -2,6 +2,13 @@
 
 <!-- version list -->
 
+## v14.6.0 (2026-12-03)
+
+- Load owned usernames, numbers, and gifts with Fragment's paginated `getAssetsList` API while preserving `MyAssetsResult`.
+- Parse both grid and list views for gift search and validate the selected view.
+- Decode HTML entities in Fragment errors and expose typed amount limits, wallet-session errors, and invoice expiry.
+- Add `on_transfer_prepared`, an async review callback that receives a copy of the unsigned payment before automatic signing and broadcast.
+
 ## v14.5.0 (2026-11-23)
 
 - Remove Gram Earnings top-up purchases, batch items, recipient lookup and obsolete result model after Fragment removed `/ads/topup`.

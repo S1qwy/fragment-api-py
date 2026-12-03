@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from FragmentAPI.exceptions import (
-    ConfigurationError, FragmentAPIError, ParseError,
+    ChannelNotFoundError, ConfigurationError, FragmentAPIError, ParseError,
     TransactionError, UserNotFoundError,
 )
 from FragmentAPI.types import constants as C
@@ -174,9 +174,8 @@ class PurchaseMixin(BatchMixin):
                 search_method, target, page, **search_extra
             )
             if resolved is None:
-                raise UserNotFoundError(
-                    UserNotFoundError.NOT_FOUND.format(username=target)
-                )
+                error = ChannelNotFoundError if kind.startswith("giveaway_") else UserNotFoundError
+                raise error(error.NOT_FOUND.format(username=target))
         data: dict[str, Any] = (
             {"recipient": resolved.recipient}
             if resolved else {"account": target}

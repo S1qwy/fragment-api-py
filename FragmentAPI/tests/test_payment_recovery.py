@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from FragmentAPI import FragmentClient, PaymentRecord
-from FragmentAPI.exceptions import BroadcastUncertainError, ConfigurationError, SessionStorageError
+from FragmentAPI.exceptions import BroadcastUncertainError, ConfigurationError, InvoiceExpiredError, SessionStorageError
 from FragmentAPI.storage.payments import SQLitePaymentStorage
 from FragmentAPI.tests.test_batches import context, invoice
 from FragmentAPI.utils import wallet as wallets
@@ -60,6 +60,44 @@ async def test_journal_has_signed_message_before_network_and_blocks_replay(setup
         await wallets.execute_prepared(client, prepared)
     assert caught.value.operation_id == receipt.operation_id
     ton.send_message.assert_awaited_once()
+
+
+async def test_prepared_hook_rejection_does_not_sign_or_create_journal_entry(setup_payment):
+    client, prepared, wallet, ton = setup_payment
+    client.on_transfer_prepared = AsyncMock(side_effect=ValueError("Rejected by payer policy"))
+    with pytest.raises(ValueError, match="payer policy"):
+        await wallets.execute_prepared(client, prepared)
+    client.on_transfer_prepared.assert_awaited_once_with(prepared)
+    wallet.build_external_message.assert_not_awaited()
+    ton.send_message.assert_not_awaited()
+    assert await client.list_payments() == []
+
+
+async def test_prepared_hook_cannot_mutate_payment(setup_payment):
+    client, prepared, wallet, ton = setup_payment
+    amount = prepared.messages[0].amount
+
+    async def review(snapshot):
+        snapshot.messages[0].amount = "0"
+
+    client.on_transfer_prepared = review
+    await wallets.execute_prepared(client, prepared)
+    assert prepared.messages[0].amount == amount
+    ton.send_message.assert_awaited_once()
+
+
+async def test_prepared_hook_expiry_is_checked_before_signing(setup_payment, monkeypatch):
+    client, prepared, wallet, ton = setup_payment
+
+    async def review(snapshot):
+        monkeypatch.setattr(wallets, "time", SimpleNamespace(time=lambda: snapshot.valid_until))
+
+    client.on_transfer_prepared = review
+    with pytest.raises(InvoiceExpiredError, match="review"):
+        await wallets.execute_prepared(client, prepared)
+    wallet.build_external_message.assert_not_awaited()
+    ton.send_message.assert_not_awaited()
+    assert await client.list_payments() == []
 
 
 async def test_network_failure_keeps_boc_and_blocks_other_invoices(setup_payment):

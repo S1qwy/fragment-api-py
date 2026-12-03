@@ -7,7 +7,7 @@ import json
 import math
 import re
 from typing import Any, TypeVar
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import AsyncContextManager
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -95,6 +95,7 @@ class FragmentClient(PurchaseMixin, PaymentRecoveryMixin, WithdrawalMixin):
         confirmation_timeout: float = C.CONFIRMATION_TIMEOUT,
         payment_storage: PaymentStorage | None = None,
         wallet_lock_factory: Callable[[str], AsyncContextManager[None]] | None = None,
+        on_transfer_prepared: Callable[[M.PreparedTransaction], Awaitable[None]] | None = None,
     ) -> None:
         self.wallet_version = normalize_wallet_version(wallet_version)
         self.mnemonic_type = normalize_mnemonic_type(mnemonic_type, self.wallet_version)
@@ -130,6 +131,7 @@ class FragmentClient(PurchaseMixin, PaymentRecoveryMixin, WithdrawalMixin):
         self._wallet_lock = asyncio.Lock()
         self.payment_storage = payment_storage if payment_storage is not None else SQLitePaymentStorage()
         self.wallet_lock_factory = wallet_lock_factory or file_wallet_lock
+        self.on_transfer_prepared = on_transfer_prepared
         self._flow_lock = asyncio.Lock()
         self._withdrawal_submissions: set[str] = set()
         self._closed = False
@@ -364,7 +366,7 @@ class FragmentClient(PurchaseMixin, PaymentRecoveryMixin, WithdrawalMixin):
     ) -> dict[str, Any]:
         """Call and normalize Fragment application errors."""
         result = await self.call(method, data, page_url=page_url)
-        raise_api_error(result)
+        raise_api_error(result, method=method)
         return result
 
     async def _page(self, page_url: str, *, account: bool = False) -> dict[str, Any]:
@@ -521,6 +523,8 @@ class FragmentClient(PurchaseMixin, PaymentRecoveryMixin, WithdrawalMixin):
         offset: int | None = None,
     ) -> M.GiftsResult:
         """Search gifts with JSON-encoded trait arrays."""
+        if view is not None and view not in ("grid", "list"):
+            raise ConfigurationError("Gift view must be 'grid' or 'list'.")
         extra: dict[str, Any] = {
             "collection": collection, "view": view, "offset_id": offset,
         }
@@ -538,10 +542,13 @@ class FragmentClient(PurchaseMixin, PaymentRecoveryMixin, WithdrawalMixin):
             if not isinstance(values, (list, tuple)) or any(not isinstance(value, str) for value in values):
                 raise ConfigurationError("Gift attribute values must be arrays of strings.")
             extra[f"attr[{name}]"] = json.dumps(list(values), ensure_ascii=False)
-        _, html = await self._search(
+        raw, html = await self._search(
             "gifts", C.GIFTS_PAGE, query, sort, filter, **extra
         )
         items, cursor = H.parse_gift_items(html)
+        api_cursor = raw.get("next_offset_id")
+        if api_cursor and str(api_cursor).isascii() and str(api_cursor).isdecimal():
+            cursor = int(api_cursor)
         return M.GiftsResult(items=items, next_offset=cursor)
 
     async def get_gift_filters(self, collection: str | None = None) -> M.GiftFiltersInfo:
@@ -677,13 +684,39 @@ class FragmentClient(PurchaseMixin, PaymentRecoveryMixin, WithdrawalMixin):
     async def get_my_assets(self, item_type: str = "usernames") -> M.MyAssetsResult:
         """Read user-owned assets."""
         self._require_account("get_my_assets")
-        pages = {"usernames": C.MY_USERNAMES_PAGE, "numbers": C.MY_NUMBERS_PAGE, "gifts": C.MY_GIFTS_PAGE}
-        if item_type not in pages:
+        asset_types = {
+            "usernames": C.ITEM_TYPE_USERNAME,
+            "numbers": C.ITEM_TYPE_NUMBER,
+            "gifts": C.ITEM_TYPE_GIFT,
+        }
+        if item_type not in asset_types:
             raise ConfigurationError("Invalid asset category.")
-        data = await self._page(pages[item_type], account=True)
-        items, total = H.parse_my_assets(data.get("h", ""), item_type)
+        data = await self._page(C.MY_ASSETS_PAGE, account=True)
+        offset: str | int = 0
+        seen_offsets = {"0"}
+        fragments: list[str] = []
+        while True:
+            page = await self._api(
+                "getAssetsList", {"type": asset_types[item_type], "offset_id": offset}, C.MY_ASSETS_PAGE,
+            )
+            rows = page.get("items")
+            if not isinstance(rows, list) or any(
+                not isinstance(row, dict) or not isinstance(row.get("html"), str) for row in rows
+            ):
+                raise ParseError("Fragment returned invalid owned asset rows.")
+            fragments.extend(row["html"] for row in rows)
+            following = page.get("next_offset_id")
+            if following is None or following is False or following in ("", "0", 0):
+                break
+            if isinstance(following, bool) or not isinstance(following, (str, int)):
+                raise ParseError("Fragment returned an invalid owned assets cursor.")
+            if str(following) in seen_offsets:
+                raise ParseError("Fragment repeated an owned assets cursor.")
+            seen_offsets.add(str(following))
+            offset = following
+        items, total = H.parse_my_assets(data.get("h", ""), item_type, rows_html="".join(fragments))
         return M.MyAssetsResult(
-            items=items, total_count=total,
+            items=items, total_count=max(total, len(items)) if fragments else total,
             gram_rate=data.get("s", {}).get("tonRate", 0),
         )
 
