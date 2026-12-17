@@ -1,6 +1,6 @@
 """Gateway credit quotes and account-specific Ads or Gateway recharges."""
 
-from _common import make_client, required, run, show_result
+from _common import make_client, required, require_execution, run, setting, show_result
 
 
 async def quote() -> None:
@@ -39,6 +39,17 @@ async def ads() -> None:
         ))
 
 
+async def ads_invoice() -> None:
+    """Create an external Ads invoice for a recharge amount in GRAM."""
+    require_execution()
+    async with make_client() as client:
+        show_result(await client.recharge_ads(
+            required("FRAGMENT_ACCOUNT_ID"),
+            1,
+            payment_method=setting("FRAGMENT_PAYMENT_METHOD", "usdt_tron"),
+        ))
+
+
 if __name__ == "__main__":
     run(
         {
@@ -46,6 +57,7 @@ if __name__ == "__main__":
             "prepare-gateway": prepare_gateway,
             "gateway": gateway,
             "ads": ads,
+            "ads-invoice": ads_invoice,
         },
         "quote",
     )

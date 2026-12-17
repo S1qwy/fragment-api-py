@@ -64,7 +64,14 @@ Operate user-owned assets, listings, offers, assignments, withdrawals, and sessi
 </tr>
 </table>
 
-## Release 14.6.0
+## Release 14.7.0
+
+- Browse marketplace listings with `iter_usernames()`, `iter_numbers()`, and `iter_gifts()`. Pass `limit` to cap the number of items.
+- Use `get_external_invoice_status(invoice)` to check how Fragment recorded an external payment.
+- Pass `payment_method` to `recharge_ads()` to pay in GRAM, USDT, or USDC on supported networks.
+- `get_premium_history()` and `get_my_bids()` now follow pagination automatically.
+
+## Marketplace and payment review
 
 `get_my_assets()` loads all pages of owned assets through Fragment's current API. `search_gifts(view="list")` supports table listings alongside `view="grid"`. Known Fragment errors now expose typed exceptions with numeric limits when available.
 
@@ -122,16 +129,16 @@ Constructing a client without cookies is supported for offline validation and wa
 Install from GitHub using a pinned release commit. This is the recommended source.
 
 ```sh
-python -m pip install "fragment-api-py @ git+https://github.com/S1qwy/fragment-api-py.git@v14.6.0"
+python -m pip install "fragment-api-py @ git+https://github.com/S1qwy/fragment-api-py.git@v14.7.0"
 ```
 
 With uv:
 
 ```sh
-uv add "fragment-api-py @ git+https://github.com/S1qwy/fragment-api-py.git@v14.6.0"
+uv add "fragment-api-py @ git+https://github.com/S1qwy/fragment-api-py.git@v14.7.0"
 ```
 
-[PyPI](https://pypi.org/project/fragment-api-py/14.6.0/) is also available. Pin the known release with `python -m pip install "fragment-api-py==14.6.0"`.
+[PyPI](https://pypi.org/project/fragment-api-py/14.7.0/) is also available. Pin the known release with `python -m pip install "fragment-api-py==14.7.0"`.
 
 Optional integrations:
 
@@ -197,7 +204,7 @@ confirmation limits, operator resolution, and coordination across processes/host
 | `usdc_base` | Base | USDC | External invoice |
 | `usdc_pol` | Polygon | USDC | External invoice |
 
-Availability is subject to Fragment's response and operation-specific restrictions. Ads and Gateway recharge flows use native TON.
+Availability is subject to Fragment's response and operation-specific restrictions. Ads recharges accept the methods in the table. Gateway recharges use native TON.
 
 ## Know what happened
 

@@ -23,22 +23,10 @@ async def numbers() -> None:
 
 
 async def gifts() -> None:
-    """Read up to three gift pages and stop on missing or repeated cursors."""
+    """Read up to 30 matching gifts."""
     async with make_client() as client:
-        cursor = None
-        seen: set[int] = set()
-        for _ in range(3):
-            result = await client.search_gifts(
-                sort="price_asc",
-                filter="sale",
-                offset=cursor,
-            )
-            show_result(result)
-            next_cursor = result.next_offset
-            if next_cursor is None or next_cursor in seen:
-                break
-            seen.add(next_cursor)
-            cursor = next_cursor
+        async for gift in client.iter_gifts(sort="price_asc", filter="sale", limit=30):
+            show_result(gift)
 
 
 async def filters() -> None:

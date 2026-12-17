@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v14.7.0 (2026-12-17)
+
+- Use `iter_usernames()`, `iter_numbers()`, and `iter_gifts()` to traverse marketplace listings asynchronously with an optional item limit.
+- Check external EVM and TRON invoice states with `get_external_invoice_status()`. Fragment reports whether the invoice was paid, underpaid, or expired.
+- Select GRAM, USDT, or USDC for `recharge_ads()` on the networks offered by the Ads payment form. The amount is the requested recharge in GRAM. External networks return an invoice for external payment.
+- Read all pages of Premium transaction history and personal bids with the existing result types.
+- Publishing a version tag now runs the test matrix, publishes the distributions with PyPI Trusted Publishing, and creates the GitHub Release from these notes.
+
 ## v14.6.0 (2026-12-03)
 
 - Load owned usernames, numbers, and gifts with Fragment's paginated `getAssetsList` API while preserving `MyAssetsResult`.

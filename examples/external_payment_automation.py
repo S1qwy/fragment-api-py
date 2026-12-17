@@ -1,7 +1,7 @@
 """Inspect external invoices for an external payment integration.
 
 This example intentionally does not sign or broadcast external transactions.
-The SDK returns invoices; payment execution and reconciliation remain external.
+The SDK can check Fragment's invoice status after you arrange payment.
 """
 
 import time
@@ -25,6 +25,7 @@ async def invoice(method: str) -> None:
         if value.expires_at and value.expires_at <= int(time.time()):
             raise TransactionError("The invoice has expired.")
         show_result(result)
+        show_result(await client.get_external_invoice_status(value))
         print("Before external signing, verify the RPC chain ID and token contract.")
         print("Use invoice_amount_raw rather than the display float.")
         print("A successful chain receipt alone does not prove Fragment fulfillment.")
