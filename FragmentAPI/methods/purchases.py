@@ -8,7 +8,7 @@ import asyncio
 import json
 import time
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from FragmentAPI.exceptions import (
     ChannelNotFoundError, ConfigurationError, FragmentAPIError, ParseError,
@@ -16,7 +16,8 @@ from FragmentAPI.exceptions import (
 )
 from FragmentAPI.types import constants as C
 from FragmentAPI.types import models as M
-from FragmentAPI.utils.external import fetch_external_invoice
+from FragmentAPI.utils.external import fetch_ads_invoice, fetch_external_invoice
+from FragmentAPI.utils.http import validate_page_url
 from FragmentAPI.utils.validation import (
     decimal_units, integer, months as validate_months,
     normalize_payment_method, recipient as normalize_recipient, stars_giveaway,
@@ -151,8 +152,10 @@ class PurchaseMixin(BatchMixin):
         """Prepare an invoice and retain its confirmation context without broadcasting."""
         method = normalize_payment_method(payment_method)
         page, search_method, state_method, init_method, link_method = _FLOWS[kind]
-        if kind in {"ads_recharge", "gateway"} and method != "ton":
+        if kind == "gateway" and method != "ton":
             raise ConfigurationError("This operation supports native TON only.")
+        if kind == "ads_recharge":
+            page = f"{page}?{urlencode({'account': target})}"
         if not isinstance(show_sender, bool):
             raise ConfigurationError("show_sender must be a boolean.")
         account = await build_account_info(self) if method not in C.EXTERNAL_PAYMENT_METHODS else None
@@ -199,7 +202,7 @@ class PurchaseMixin(BatchMixin):
             data["credits"] = amount
         else:
             data["amount"] = amount
-        if kind not in {"ads_recharge", "gateway"}:
+        if kind != "gateway":
             data["payment_method"] = method
         initialized = await self._api(init_method, data, page)
         req_id = str(initialized.get("req_id") or "")
@@ -209,6 +212,14 @@ class PurchaseMixin(BatchMixin):
             )
 
         if method in C.EXTERNAL_PAYMENT_METHODS:
+            if kind == "ads_recharge":
+                if not initialized.get("evm"):
+                    raise TransactionError("Fragment did not return an external Ads payment flow.")
+                invoice = await fetch_ads_invoice(self._get_transport(), page, method, req_id)
+                return M.ExternalPaymentResult(
+                    item_kind=kind, target=target, amount=amount,
+                    payment_method=method, invoice=invoice,
+                )
             await self._api(
                 link_method,
                 {"id": req_id, "transaction": 1, "show_sender": int(show_sender)},
@@ -385,12 +396,35 @@ class PurchaseMixin(BatchMixin):
             req_id=req_id, confirmation_error=receipt.confirmation_error,
         )
 
-    async def recharge_ads(self: ClientContext, account_id: str, amount: int) -> M.AdsRechargeResult | M.PreparedTransaction:
-        """Recharge a specified Ads account."""
+    async def get_external_invoice_status(
+        self: ClientContext, invoice: M.ExternalInvoice, *, previous_status: str | None = None,
+    ) -> M.ExternalInvoiceStatus:
+        """Check Fragment's payment status without signing or sending a transaction."""
+        if not invoice.req_id.strip():
+            raise ConfigurationError("An external invoice request ID is required.")
+        validate_page_url(invoice.page_url)
+        status = previous_status if previous_status is not None else invoice.status
+        response = await self._api(
+            "checkInvoiceStatus", {"req_id": invoice.req_id, "status": status or ""},
+            invoice.page_url,
+        )
+        response_id = response.get("req_id", response.get("id"))
+        if response_id is not None and str(response_id) != invoice.req_id:
+            raise ParseError("Fragment returned the status of a different invoice.")
+        status = response.get("status")
+        if not isinstance(status, str) or not status.strip():
+            raise ParseError("Fragment did not return an external invoice status.")
+        return M.ExternalInvoiceStatus(req_id=invoice.req_id, status=status)
+
+    async def recharge_ads(
+        self: ClientContext, account_id: str, amount: int, *, payment_method: str = "ton",
+    ) -> M.AdsRechargeResult | M.PreparedTransaction | M.ExternalPaymentResult:
+        """Recharge an Ads account with an amount in GRAM and a selected payment method."""
+        if not isinstance(account_id, str) or not account_id.strip():
+            raise ConfigurationError("A Telegram Ads account ID is required.")
         integer(amount, 1, C.ADS_RECHARGE_MAX, ConfigurationError.INVALID_GRAM_AMOUNT)
-        result = await self._purchase_flow("ads_recharge", account_id, amount)
-        if isinstance(result, M.ExternalPaymentResult):
-            raise TransactionError("Ads recharge requires a TON transaction.")
+        method = normalize_payment_method(payment_method)
+        result = await self._purchase_flow("ads_recharge", account_id, amount, payment_method=method)
         if not isinstance(result, tuple):
             return result
         receipt, req_id = result
@@ -399,6 +433,7 @@ class PurchaseMixin(BatchMixin):
             req_id=req_id, operation_id=receipt.operation_id, confirmed=receipt.confirmed,
             fee_nanoton=receipt.fee_nanoton,
             confirmation_error=receipt.confirmation_error,
+            payment_method=method,
         )
 
     async def recharge_gateway(self: ClientContext, account_id: str, credits: int) -> M.GatewayRechargeResult | M.PreparedTransaction:

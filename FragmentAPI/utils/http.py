@@ -21,6 +21,7 @@ from FragmentAPI.exceptions import (
     FragmentPageError,
     InvalidPackageError,
     InvoiceExpiredError,
+    KycRequiredError,
     PaidMessageLimitError,
     ParseError,
     ServerError,
@@ -88,6 +89,8 @@ def _limit_value(value: str | None) -> int | None:
 
 def raise_api_error(result: dict[str, Any], *, method: str | None = None) -> None:
     """Map known Fragment failures before callers inspect recipient or invoice fields."""
+    if method == "initAdsRechargeRequest" and result.get("need_verify"):
+        raise KycRequiredError("Fragment requires verification to recharge this Ads account.")
     if result.get("need_ton"):
         raise SessionExpiredError("Fragment requires a connected TON wallet. Refresh stel_ton_token.")
     error = result.get("error")

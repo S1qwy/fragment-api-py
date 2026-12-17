@@ -50,6 +50,10 @@ async def _fetch(
 ) -> ExternalInvoice:
     """Read a network-validated external invoice without native-TON messages."""
     text = await FragmentTransport(session).get_text(invoice_url)
+    return _parse_invoice(text, invoice_url, payment_method)
+
+
+def _parse_invoice(text: str, invoice_url: str, payment_method: str) -> ExternalInvoice:
     initial = embedded_object(text, "ajInit(")
     state = initial.get("state", {})
     required = ("invoiceReqId", "invoiceAddress", "invoiceToken", "invoiceAmount")
@@ -69,6 +73,7 @@ async def _fetch(
     if raw_amount < 0 or not 0 <= decimals <= 36:
         raise FragmentAPIError("Invalid external invoice amount or precision.")
     match = re.search(r"hash=([a-fA-F0-9]+)", str(initial.get("apiUrl", "")))
+    status = state.get("status")
     return ExternalInvoice(
         req_id=str(state["invoiceReqId"]),
         invoice_address=str(state["invoiceAddress"]),
@@ -85,7 +90,18 @@ async def _fetch(
         payment_method=method,
         api_hash=match.group(1) if match else "",
         page_url=invoice_url,
+        status=status if isinstance(status, str) else None,
     )
+
+
+async def fetch_ads_invoice(
+    transport: FragmentTransport, page_url: str, payment_method: str, req_id: str,
+) -> ExternalInvoice:
+    """Reload the Ads payment page, as Fragment does for external recharges."""
+    invoice = _parse_invoice(await transport.get_text(page_url), page_url, payment_method)
+    if invoice.req_id != req_id:
+        raise FragmentAPIError("The Ads invoice does not match the initialized request.")
+    return invoice
 
 
 async def fetch_external_invoice(

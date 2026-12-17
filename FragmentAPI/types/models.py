@@ -110,6 +110,19 @@ class ExternalInvoice(FragmentBaseModel):
     api_hash: str = ""
     page_url: str
     invoice_network: str = "evm"
+    status: str | None = None
+
+
+class ExternalInvoiceStatus(FragmentBaseModel):
+    """The latest payment state reported by Fragment for an external invoice."""
+
+    req_id: str
+    status: str
+
+    @property
+    def paid(self) -> bool:
+        """Return whether Fragment reported a paid invoice."""
+        return self.status in {"confirmed", "done"}
 
 
 class ExternalPaymentResult(FragmentBaseModel):
@@ -723,6 +736,7 @@ class AdsRechargeResult(FragmentBaseModel):
     operation_id: str | None = None
     fee_nanoton: int = 0
     confirmation_error: str | None = None
+    payment_method: str = "ton"
 
 
 class SubscriptionResult(FragmentBaseModel):

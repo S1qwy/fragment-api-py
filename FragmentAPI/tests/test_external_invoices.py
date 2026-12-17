@@ -3,7 +3,7 @@ import json
 from unittest.mock import AsyncMock
 import pytest
 from FragmentAPI import FragmentClient, ExternalInvoice
-from FragmentAPI.exceptions import FragmentAPIError
+from FragmentAPI.exceptions import FragmentAPIError, ParseError
 from FragmentAPI.utils.external import _fetch
 from FragmentAPI.utils.validation import normalize_payment_method
 
@@ -77,3 +77,57 @@ async def test_external_flow_initializes_payment_link(monkeypatch):
         result=await client.purchase('stars','recipient',50,payment_method='usdt_tron')
         assert result.invoice is invoice
         assert not client.has_wallet
+
+
+@pytest.mark.parametrize("invoice_id", ["ads-request", "other-request"])
+async def test_ads_external_recharge_reloads_the_scoped_payment_page(monkeypatch, invoice_id):
+    state = {
+        "invoiceReqId": invoice_id,
+        "invoiceAddress": "recipient",
+        "invoiceToken": "token",
+        "invoiceChainId": 8453,
+        "invoiceAmount": "0x0f4240",
+        "status": "pending",
+    }
+    load = AsyncMock(return_value="ajInit(" + json.dumps({"state": state}) + ");")
+    monkeypatch.setattr("FragmentAPI.utils.external.FragmentTransport.get_text", load)
+    url = "https://fragment.com/ads/pay?account=account%26sample"
+    async with FragmentClient() as client:
+        api = AsyncMock(side_effect=[{}, {"req_id": "ads-request", "evm": True}])
+        client._api = api
+        if invoice_id != "ads-request":
+            with pytest.raises(FragmentAPIError, match="does not match"):
+                await client.recharge_ads("account&sample", 10, payment_method="usdc_base")
+        else:
+            result = await client.recharge_ads("account&sample", 10, payment_method="usdc_base")
+            assert result.invoice.invoice_amount_raw == 1_000_000
+            assert result.invoice.status == "pending"
+            assert result.amount == 10
+        load.assert_awaited_once_with(url)
+        assert [call.args[0] for call in api.await_args_list] == ["updateAdsState", "initAdsRechargeRequest"]
+        api.assert_awaited_with("initAdsRechargeRequest", {
+            "account": "account&sample", "amount": 10, "payment_method": "usdc_base",
+        }, url)
+
+
+async def test_external_invoice_status_uses_request_id_and_scoped_page(monkeypatch):
+    state = {
+        "invoiceReqId": "id", "invoiceAddress": "address", "invoiceToken": "token",
+        "invoiceChainId": 8453, "invoiceAmount": "0x01", "status": "pending",
+    }
+    monkeypatch.setattr(
+        "FragmentAPI.utils.external.FragmentTransport.get_text",
+        AsyncMock(return_value="ajInit(" + json.dumps({"state": state}) + ");"),
+    )
+    url = "https://fragment.com/stars/buy"
+    invoice = await _fetch(None, url, "usdc_base")
+    async with FragmentClient() as client:
+        api = AsyncMock(side_effect=[{"status": "underpaid"}, {"status": "done"}, {"status": "done", "req_id": "other"}])
+        client._api = api
+        status = await client.get_external_invoice_status(invoice)
+        assert status.status == "underpaid" and not status.paid
+        api.assert_awaited_with("checkInvoiceStatus", {"req_id": "id", "status": "pending"}, url)
+        assert (await client.get_external_invoice_status(invoice, previous_status=status.status)).paid
+        api.assert_awaited_with("checkInvoiceStatus", {"req_id": "id", "status": "underpaid"}, url)
+        with pytest.raises(ParseError, match="different invoice"):
+            await client.get_external_invoice_status(invoice)

@@ -7,7 +7,7 @@ import json
 import math
 import re
 from typing import Any, TypeVar
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import AsyncContextManager
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -60,6 +60,37 @@ from FragmentAPI.utils.wallet import (
 
 
 _HistoryItem = TypeVar("_HistoryItem")
+_Cursor = TypeVar("_Cursor", str, int)
+
+
+def _next_page(cursor: _Cursor | None, seen: set[_Cursor]) -> _Cursor | None:
+    if cursor is None or cursor in ("", "0", 0):
+        return None
+    if cursor in seen:
+        raise ParseError("Fragment repeated a pagination cursor.")
+    seen.add(cursor)
+    return cursor
+
+
+async def _iter_listings(
+    fetch: Callable[[_Cursor | None], Awaitable[tuple[list[dict[str, Any]], _Cursor | None]]],
+    offset: _Cursor | None,
+    limit: int | None,
+) -> AsyncIterator[dict[str, Any]]:
+    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 0):
+        raise ConfigurationError("Listing limit must be a nonnegative integer.")
+    seen = {offset} if offset is not None else set()
+    while limit != 0:
+        items, following = await fetch(offset)
+        for item in items:
+            yield item
+            if limit is not None:
+                limit -= 1
+                if limit == 0:
+                    return
+        offset = _next_page(following, seen)
+        if offset is None:
+            return
 
 
 class FragmentClient(PurchaseMixin, PaymentRecoveryMixin, WithdrawalMixin):
@@ -558,6 +589,41 @@ class FragmentClient(PurchaseMixin, PaymentRecoveryMixin, WithdrawalMixin):
         collections, attributes = H.parse_gift_filters(data.get("h", ""))
         return M.GiftFiltersInfo(collections=collections, attributes=attributes)
 
+    def iter_usernames(
+        self, query: str = "", sort: str | None = None, filter: str | None = None,
+        offset_id: str | None = None, *, limit: int | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Yield username listings and follow cursors as items are requested."""
+        async def fetch(cursor: str | None) -> tuple[list[dict[str, Any]], str | None]:
+            page = await self.search_usernames(query, sort, filter, cursor)
+            return page.items, page.next_offset_id
+
+        return _iter_listings(fetch, offset_id, limit)
+
+    def iter_numbers(
+        self, query: str = "", sort: str | None = None, filter: str | None = None,
+        offset_id: str | None = None, *, limit: int | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Yield anonymous numbers and follow cursors as items are requested."""
+        async def fetch(cursor: str | None) -> tuple[list[dict[str, Any]], str | None]:
+            page = await self.search_numbers(query, sort, filter, cursor)
+            return page.items, page.next_offset_id
+
+        return _iter_listings(fetch, offset_id, limit)
+
+    def iter_gifts(
+        self, query: str = "", collection: str | None = None,
+        sort: str | None = None, filter: str | None = None, view: str | None = None,
+        attr: dict[str, list[str]] | None = None, offset: int | None = None,
+        *, limit: int | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Yield gifts with the same collection, view and traits on each page."""
+        async def fetch(cursor: int | None) -> tuple[list[dict[str, Any]], int | None]:
+            page = await self.search_gifts(query, collection, sort, filter, view, attr, cursor)
+            return page.items, page.next_offset
+
+        return _iter_listings(fetch, offset, limit)
+
     def _item_url(self, item_type: int, slug: str) -> str:
         """Validate item type and construct its detail URL."""
         if isinstance(item_type, bool) or item_type not in C.VALID_ITEM_TYPES:
@@ -637,9 +703,31 @@ class FragmentClient(PurchaseMixin, PaymentRecoveryMixin, WithdrawalMixin):
         """Read account Stars history."""
         return await self._history_page(C.STARS_HISTORY_PAGE, H.parse_stars_history, sort=sort)
 
+    async def _history_fragments(
+        self, page_url: str, initial: dict[str, Any], method: str, pager: str,
+    ) -> AsyncIterator[str]:
+        html = str(initial.get("h") or "")
+        yield html
+        state = initial.get("s")
+        kind = (state.get("type") or "") if isinstance(state, dict) else ""
+        seen: set[str] = set()
+        offset = _next_page(H.parse_listing_offset(html, pager), seen)
+        while offset is not None:
+            page = await self._api(method, {"type": kind, "offset_id": offset}, page_url)
+            body, foot = page.get("body"), page.get("foot")
+            if not isinstance(body, str) or (foot is not None and foot is not False and not isinstance(foot, str)):
+                raise ParseError("Fragment returned invalid history pagination.")
+            yield body
+            offset = _next_page(H.parse_listing_offset(str(foot or ""), pager), seen)
+
     async def get_premium_history(self, sort: str = "desc") -> list[M.PremiumTransaction]:
-        """Read account Premium history."""
-        return await self._history_page(C.PREMIUM_HISTORY_PAGE, H.parse_premium_history, sort=sort)
+        """Read all pages of account Premium history."""
+        url = f"{C.PREMIUM_HISTORY_PAGE}?{urlencode({'sort': sort})}"
+        initial = await self._page(url, account=True)
+        items: list[M.PremiumTransaction] = []
+        async for html in self._history_fragments(url, initial, "getPremiumHistory", ".js-load-more-rows"):
+            items.extend(H.parse_premium_history(html))
+        return items
 
     async def get_topup_history(self, sort: str = "asc") -> list[M.TopupTransaction]:
         """Read account Ads top-up history."""
@@ -667,17 +755,20 @@ class FragmentClient(PurchaseMixin, PaymentRecoveryMixin, WithdrawalMixin):
         return bool(result.get("ok", False))
 
     async def get_my_bids(self, item_type: str = "usernames", sort: str = "desc") -> M.MyBidsResult:
-        """Read user-owned bids."""
+        """Read all pages of user-owned bids."""
         self._require_account("get_my_bids")
         if item_type not in {"usernames", "numbers", "gifts"}:
             raise ConfigurationError("Invalid asset category.")
-        data = await self._page(
-            f"{C.MY_BIDS_PAGE}?{urlencode({'type': item_type, 'sort': sort})}",
-            account=True,
-        )
-        items, total = H.parse_my_bids(data.get("h", ""), item_type)
+        url = f"{C.MY_BIDS_PAGE}?{urlencode({'type': item_type, 'sort': sort})}"
+        data = await self._page(url, account=True)
+        items: list[M.MyBid] = []
+        total = 0
+        async for html in self._history_fragments(url, data, "getBidsHistory", ".js-load-more-bids"):
+            page_items, page_total = H.parse_my_bids(html, item_type)
+            items.extend(page_items)
+            total = max(total, page_total)
         return M.MyBidsResult(
-            items=items, total_count=total,
+            items=items, total_count=max(total, len(items)),
             gram_rate=data.get("s", {}).get("tonRate", 0),
         )
 

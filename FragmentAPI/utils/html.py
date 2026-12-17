@@ -277,9 +277,9 @@ def parse_auction_rows(
     return items
 
 
-def parse_listing_offset(html: str) -> str | None:
+def parse_listing_offset(html: str, pager: str = "") -> str | None:
     """Read a listing cursor from a page or pagination-only fragment."""
-    return _offset(_tree(html))
+    return _offset(_tree(html), f"{pager}[data-next-offset]")
 
 
 def parse_gift_items(html: str) -> tuple[list[dict[str, Any]], int | None]:
