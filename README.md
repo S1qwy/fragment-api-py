@@ -24,14 +24,12 @@
   &nbsp; / &nbsp;
   <a href="https://github.com/S1qwy/fragment-api-py/tree/main/examples"><strong>Explore examples</strong></a>
   &nbsp; / &nbsp;
-  <a href="https://github.com/S1qwy/fragment-api-py/issues"><strong>Report an issue</strong></a>
+  <a href="https://github.com/S1qwy/fragment-api-py/security/advisories/new"><strong>Report a vulnerability</strong></a>
 </p>
 
 ---
 
 > [!CAUTION]
-> **Security incident affecting `fragment-api-py==14.4.2`.** This unauthorized PyPI release contained code that could transfer funds from a configured wallet. The release was removed from PyPI. If you installed it, stop jobs that use it and rebuild affected environments from trusted artifacts. See [issue #8](https://github.com/S1qwy/fragment-api-py/issues/8).
->
 > **Never connect your primary wallet to automation.** Use a separate wallet and fund it only with what you need for the next operations and can afford to lose.
 
 ## Built for explicit workflows
@@ -235,7 +233,7 @@ Availability is subject to Fragment's response and operation-specific restrictio
 [Marketplace and search](https://github.com/S1qwy/fragment-api-py/wiki/Marketplace-and-Search)  
 [Asset management](https://github.com/S1qwy/fragment-api-py/wiki/Asset-Management)  
 [Executable examples](https://github.com/S1qwy/fragment-api-py/wiki/Examples)  
-[Issue tracker](https://github.com/S1qwy/fragment-api-py/issues)
+[Security policy](https://github.com/S1qwy/fragment-api-py/security/policy)
 
 </td>
 </tr>
@@ -253,7 +251,7 @@ Availability is subject to Fragment's response and operation-specific restrictio
 
 ## Support the project
 
-Development, maintenance, and issue reports are welcome.
+Development and maintenance contributions are welcome.
 
 <p>
   <a href="https://app.tonkeeper.com/transfer/UQAcsdD09x9dzj7Jc-MznN-SLUxPPMmwKQxsC2Ax_F03TBAH">
