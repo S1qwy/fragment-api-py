@@ -1,6 +1,9 @@
 name: Release
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
@@ -23,12 +26,13 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Verify release tag and source
+      - name: Verify release tag and source and read the release notes
         run: |
           python - <<'PY'
           import os
           import re
           import tomllib
+          from pathlib import Path
 
           with open("pyproject.toml", "rb") as file:
               version = tomllib.load(file)["project"]["version"]
@@ -36,8 +40,20 @@ jobs:
               raise SystemExit("Expected a stable package version.")
           if os.environ["GITHUB_REF"] != f"refs/tags/v{version}":
               raise SystemExit(f"Select the v{version} tag to publish.")
+          tag = re.escape(f"v{version}")
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          notes = re.search(rf"^## {tag} \([^\n]*\)\n(.*?)(?=^## |\Z)", changelog, re.M | re.S)
+          if notes is None or not notes[1].strip():
+              raise SystemExit("Write the release notes in CHANGELOG.md before tagging.")
+          Path("release-notes.md").write_text(notes[1].strip() + "\n", encoding="utf-8")
           PY
           git merge-base --is-ancestor HEAD origin/main
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
 
   checks:
     needs: validate
@@ -81,3 +97,23 @@ jobs:
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+
+      - name: Publish the written release notes on GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --json tagName > /dev/null 2>&1; then
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file release-notes.md
