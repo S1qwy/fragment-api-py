@@ -1,3 +1,17 @@
+# Rust security and integration limits
+
+Use only your own session and wallet. The application must obtain explicit consent in official Telegram OAuth. Keep session storage private and segregated by user. Never log raw cookies, OAuth tokens, proof payloads, server response bodies, signed BOCs or withdrawal links. Use synthetic values with the mock-http feature. Disable it in normal builds.
+
+Production Fragment requests use HTTPS, a fixed host, no automatic redirects and no ambient proxies. A rejected hash gets one refresh. Network errors on POST do not trigger replay. Raw Transport methods return protocol data. Prefer the checked client. Process rate limits and verification requirements outside the library. Stop on any ambiguous result.
+
+Use a trusted clock, an independently authenticated sender, a verified recipient, and independently established message expectations. Never copy expected messages from the untrusted invoice. The host must verify ownership before requesting a collectible transfer. The host must also implement a reviewed TON provider, jetton decoder, signer and durable session policy. No local key import, real broadcasting, or automated OAuth login is supplied.
+
+Journal claims survive reopen. Keep the directory private and dedicated to one application. Use one writer for resolution and reconciliation. A crash or failed batch may leave claims reserved. Investigate manually and never delete claims to retry a payment. Operator evidence is not validated on-chain. A confirmed invoice requires a matching server ID. A withdrawal without a usable challenge may already have changed state. Inspect independently before further action.
+
+Production use and live payments require separate owner review. The upstream disclosure policy below is retained for the Python reference.
+
+---
+
 # Security Policy
 
 ## Reporting a vulnerability

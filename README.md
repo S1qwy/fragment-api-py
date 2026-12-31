@@ -1,3 +1,34 @@
+# Fragment API for Rust
+
+This experimental blocking library targets Fragment directly. The preserved Python SDK below is S1qwy's fragment-api-py v14.7.0 at 6a31633, licensed under MIT as declared in pyproject.toml. Its examples, dependencies, and fee policy apply to Python. The Rust crate is unpublished and has no Python runtime dependency.
+
+Add a local Cargo dependency from another workspace.
+
+```toml
+[dependencies]
+fragment-api = { path = "D:/FullStack/fragment-api-rust" }
+```
+
+An offline example for converting TON prices without floating point follows.
+
+```rust
+use fragment_api::purchases::nanoton;
+
+fn main() {
+    assert_eq!(nanoton("1.000000005"), Ok(1_000_000_005));
+}
+```
+
+Use transport::FragmentTransport for the fixed HTTPS origin, catalog::CatalogClient for marketplace reads, and purchases::Purchases for invoices. Use one transport per user. The app owns authentication, verified expected messages and the payer. Resolve the recipient before constructing an Order. Calling prepare can create server-side state. It returns an unsigned wallet::Review. Inspect every message, payload, expiry and total before explicit approval. Approval requires caller-provided reservations and an external signer. This crate never broadcasts.
+
+The Rust implementation adds no separate 150-basis-point author transfer. It retains every verified invoice message, including legitimate charges. Gas reserve is a balance check. It is not another outgoing transfer.
+
+See [PORT_MATRIX.md](PORT_MATRIX.md), [TEST_REPORT.md](TEST_REPORT.md) and [SECURITY.md](SECURITY.md) before integration. Private endpoints can change without notice.
+
+---
+
+## Preserved upstream Python documentation
+
 <p align="center">
   <img src="https://fragment.com/img/fragment_icon.svg" width="112" alt="Fragment">
 </p>
