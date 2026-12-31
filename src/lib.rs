@@ -16,6 +16,18 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Paths are relative to the fixed Fragment origin. API fields are form encoded.
 pub trait Transport {
+    /// Remove local session material after a server-confirmed logout.
+    fn forget_session(&self, _wallet_only: bool) -> Result<()> {
+        Err(Error::Invalid)
+    }
     fn get(&self, path: &str) -> Result<String>;
     fn api(&self, page: &str, method: &str, fields: &[(&str, String)]) -> Result<Value>;
 }
+pub mod auth;
+pub mod catalog;
+pub mod client;
+pub mod journal;
+pub mod models;
+pub mod purchases;
+pub mod transport;
+pub mod wallet;
