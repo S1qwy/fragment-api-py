@@ -1,3 +1,17 @@
+# Follow-up Rust verification
+
+The follow-up to 4e624f7 passed 57 offline integration tests in WSL Ubuntu. The original 50 tests still pass. The seven additional tests in tests/parity.rs cover TON Center response binding, serialization and parsing of a synthetic jetton transfer cell, file session persistence, invalid Redis/OAuth setup, unresolved sender blocking across reopen, single-use BOC reporting with ID correlation, and recipient parsing with batch preflight. The synthetic signer returns a test cell without a real signature.
+
+Run from D:\FullStack\fragment-api-rust in PowerShell.
+
+```powershell
+wsl.exe -e bash -lc 'export CARGO_TARGET_DIR=$HOME/.cache/fragment-port-target; cargo fmt --check && cargo test --offline --locked --all-features -q && cargo clippy --offline --locked --all-features --all-targets -- -D warnings && cargo check --offline --locked'
+```
+
+All four checks passed. New crates were downloaded before offline testing. No Telegram or Fragment account, live TON Center balance, Redis instance, payment, withdrawal, or blockchain broadcast was used. QR authorization, TLS Redis I/O, assignment payment and combined USDT signing still need independent integration validation. No live parity claim.
+
+---
+
 # Rust port verification
 
 Tested integration commit a96b1f3 on rust/port-v1. Python source and main stayed at 6a31633c77dd3567b62bbbd1b253cce7684a90e0. Shared checkpoint 1874ecb compiled with zero tests before worker launch. Cargo 1.101.0 ran in WSL Ubuntu. Native Windows Cargo was unavailable. Initial dependency resolution used crates.io. Final checks used the locked offline cache.

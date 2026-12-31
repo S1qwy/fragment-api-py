@@ -23,6 +23,14 @@ Use transport::FragmentTransport for the fixed HTTPS origin, catalog::CatalogCli
 
 The Rust implementation adds no separate 150-basis-point author transfer. It retains every verified invoice message, including legitimate charges. Gas reserve is a balance check. It is not another outgoing transfer.
 
+## Rust integrations
+
+- **Session**. Use session::authenticate with a TonProofSigner, a bounded timeout and a private display callback. The caller approves the official Telegram link. Use FileSessions in an owner-only directory or RedisSessions over verified TLS with an expiry. Persist only user-authorized sessions.
+- **Chain**. chain::TonCenter reads public mainnet balances using [account states](https://docs.ton.org/api/v3/overview) and [jetton wallets](https://docs.ton.org/api/v3/jettons/get-jetton-wallets). No API token is required by the constructor. Public rate limits apply. Supply the independently verified merchant destination to TonCenter::verifier. The Telegram recipient ID and TON destination are different values.
+- **Recovery**. Prefer Journal::approve for individual reviewed transfers. The signer must return raw serialized BOC bytes without broadcasting. The journal stores these privately before returning. After independently verifying external submission, report_sent can report the recorded BOC once. Use poll to query the matching Fragment invoice. No API here submits a blockchain transfer.
+- **Batching**. Purchases::prepare_batch validates native orders before requesting invoices. TokenBatch::new groups verified USDT invoices. Check total value and gas at approval time. Batch signers must manage their own durable recovery.
+- **Catalog**. iter_usernames, iter_numbers and iter_gifts request pages lazily. Each iterator yields a Result per item and stops on errors or repeated cursors.
+
 See [PORT_MATRIX.md](PORT_MATRIX.md), [TEST_REPORT.md](TEST_REPORT.md) and [SECURITY.md](SECURITY.md) before integration. Private endpoints can change without notice.
 
 ---

@@ -161,11 +161,23 @@ pub struct Order<'a> {
     pub show_sender: bool,
 }
 pub struct Purchases<'a>(pub &'a dyn Transport);
+pub struct Recipient {
+    pub id: String,
+    pub name: Option<String>,
+    pub photo_url: Option<String>,
+}
 impl Purchases<'_> {
     pub fn resolve(&self, product: Product, target: &str) -> Result<String> {
+        Ok(self.recipient(product, target)?.id)
+    }
+    pub fn recipient(&self, product: Product, target: &str) -> Result<Recipient> {
         let f = product.flow(target)?;
         let Some(search) = f.search else {
-            return Ok(target.into());
+            return Ok(Recipient {
+                id: target.into(),
+                name: None,
+                photo_url: None,
+            });
         };
         let mut data = vec![("query", query(target)?)];
         match product {
@@ -174,7 +186,18 @@ impl Purchases<'_> {
             _ => {}
         }
         let result = crate::client::Client(self.0).call(&f.page, search, &data)?;
-        Ok(required(&result["found"]["recipient"])?.into())
+        let found = &result["found"];
+        let photo_url = found["photo"].as_str().and_then(|s| {
+            let doc = scraper::Html::parse_fragment(s);
+            let sel = scraper::Selector::parse("img[src]").ok()?;
+            let url = url::Url::parse(doc.select(&sel).next()?.value().attr("src")?).ok()?;
+            (url.scheme() == "https").then(|| url.to_string())
+        });
+        Ok(Recipient {
+            id: required(&found["recipient"])?.into(),
+            name: found["name"].as_str().map(String::from),
+            photo_url,
+        })
     }
 
     fn initialize(&self, order: &Order<'_>, method: &str) -> Result<(Flow, Value)> {
@@ -465,5 +488,82 @@ impl Purchases<'_> {
         let review = Review::verify(id, &tx, gas, now)?;
         verifier.verify_usdt(&review, order.recipient, units)?;
         Ok(TokenInvoice { review, units })
+    }
+}
+
+impl Purchases<'_> {
+    pub fn prepare_batch(
+        &self,
+        orders: Vec<(Order<'_>, Expected)>,
+        capacity: usize,
+        balance: u64,
+        reserve: u64,
+        now: u64,
+    ) -> Result<crate::wallet::Batch> {
+        if orders.is_empty() || orders.len() > capacity {
+            return Err(Error::Invalid);
+        }
+        let sender = &orders[0].1.sender;
+        for (order, expected) in &orders {
+            if !matches!(order.product, Product::Stars(_) | Product::Premium(_))
+                || &expected.sender != sender
+                || order.account["address"] != *sender
+                || order.recipient.trim().is_empty()
+                || !order.device.is_object()
+            {
+                return Err(Error::Invalid);
+            }
+            order.product.flow(order.target)?;
+            query(order.target)?;
+        }
+        let items = orders
+            .into_iter()
+            .map(|(o, e)| self.prepare(o, e, now))
+            .collect::<Result<Vec<_>>>()?;
+        crate::wallet::Batch::new(items, capacity, balance, reserve, now)
+    }
+}
+pub struct TokenBatch {
+    batch: crate::wallet::Batch,
+    units: u64,
+}
+impl TokenBatch {
+    pub fn new(
+        items: Vec<TokenInvoice>,
+        provider: &dyn crate::wallet::TonProvider,
+        capacity: usize,
+        reserve: u64,
+        now: u64,
+    ) -> Result<Self> {
+        let owner = items.first().ok_or(Error::Invalid)?.review.sender();
+        let state = crate::wallet::get_wallet(provider, owner)?;
+        let units = items.iter().try_fold(0u64, |total, item| {
+            total.checked_add(item.units).ok_or(Error::Invalid)
+        })?;
+        if units > state.usdt_units {
+            return Err(Error::Mismatch);
+        }
+        let batch = crate::wallet::Batch::new(
+            items.into_iter().map(|i| i.review).collect(),
+            capacity,
+            state.nanoton,
+            reserve,
+            now,
+        )?;
+        Ok(Self { batch, units })
+    }
+    pub fn units(&self) -> u64 {
+        self.units
+    }
+    pub fn batch(&self) -> &crate::wallet::Batch {
+        &self.batch
+    }
+    pub fn approve(
+        self,
+        now: u64,
+        store: &dyn crate::wallet::Reservations,
+        signer: &dyn crate::wallet::BatchSigner,
+    ) -> Result<Vec<u8>> {
+        self.batch.approve(now, store, signer)
     }
 }

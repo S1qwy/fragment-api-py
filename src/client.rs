@@ -343,3 +343,37 @@ impl Withdrawal {
         })
     }
 }
+
+impl Client<'_> {
+    /// Prepare only the fee requested by a prior assignment response.
+    pub fn assignment_payment(
+        &self,
+        item: &Item<'_>,
+        quote: &Value,
+        payer: Payer<'_>,
+        expected: Expected,
+        now: u64,
+    ) -> Result<Review> {
+        let (page, _) = item.fields()?;
+        let id = required(&quote["req_id"])?;
+        if quote["need_pay"] != true
+            || expected.principal == 0
+            || crate::purchases::nanoton(required(&quote["amount"])?)? != expected.principal
+            || payer.account["address"] != expected.sender
+            || !payer.device.is_object()
+        {
+            return Err(Error::Mismatch);
+        }
+        let tx = self.call(
+            &page,
+            "getBotUsernameLink",
+            &[
+                ("id", id.into()),
+                ("account", payer.account.to_string()),
+                ("device", payer.device.to_string()),
+                ("transaction", "1".into()),
+            ],
+        )?;
+        Review::verify(id, &tx, expected, now)
+    }
+}

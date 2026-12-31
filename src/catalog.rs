@@ -2506,72 +2506,65 @@ impl<'a, T: Transport> CatalogClient<'a, T> {
     }
 
     /// Paginate username listings with a repeated-cursor guard and optional cap.
+    pub fn iter_usernames(
+        &self,
+        mut query: SearchQuery,
+    ) -> impl Iterator<Item = Result<ListingItem>> + '_ {
+        listings(query.offset_id.clone(), move |offset| {
+            query.offset_id = offset;
+            let page = self.search_usernames(&query)?;
+            Ok((page.items, page.next_offset_id))
+        })
+    }
     pub fn collect_usernames(
         &self,
         query: &SearchQuery,
         limit: Option<usize>,
     ) -> Result<Vec<ListingItem>> {
-        collect_paginated(query.offset_id.clone(), limit, |offset| {
-            let mut page_query = query.clone();
-            page_query.offset_id = offset;
-            let page = self.search_usernames(&page_query)?;
+        self.iter_usernames(query.clone())
+            .take(limit.unwrap_or(usize::MAX))
+            .collect()
+    }
+    pub fn iter_numbers(
+        &self,
+        mut query: SearchQuery,
+    ) -> impl Iterator<Item = Result<ListingItem>> + '_ {
+        listings(query.offset_id.clone(), move |offset| {
+            query.offset_id = offset;
+            let page = self.search_numbers(&query)?;
             Ok((page.items, page.next_offset_id))
         })
     }
-
-    /// Paginate anonymous-number listings with a repeated-cursor guard and optional cap.
     pub fn collect_numbers(
         &self,
         query: &SearchQuery,
         limit: Option<usize>,
     ) -> Result<Vec<ListingItem>> {
-        collect_paginated(query.offset_id.clone(), limit, |offset| {
-            let mut page_query = query.clone();
-            page_query.offset_id = offset;
-            let page = self.search_numbers(&page_query)?;
-            Ok((page.items, page.next_offset_id))
+        self.iter_numbers(query.clone())
+            .take(limit.unwrap_or(usize::MAX))
+            .collect()
+    }
+    pub fn iter_gifts(
+        &self,
+        mut query: GiftSearchQuery,
+    ) -> impl Iterator<Item = Result<ListingItem>> + '_ {
+        listings(query.offset.map(|n| n.to_string()), move |offset| {
+            query.offset = offset
+                .map(|s| s.parse().map_err(|_| Error::Invalid))
+                .transpose()?;
+            let page = self.search_gifts(&query)?;
+            Ok((page.items, page.next_offset.map(|n| n.to_string())))
         })
     }
-
-    /// Paginate collectible gift listings while retaining collection, view, and traits.
     pub fn collect_gifts(
         &self,
         query: &GiftSearchQuery,
         limit: Option<usize>,
     ) -> Result<Vec<ListingItem>> {
-        let mut results = Vec::new();
-        let mut remaining = limit;
-        let mut offset = query.offset;
-        let mut seen: HashSet<u64> = HashSet::new();
-        if let Some(initial) = offset {
-            seen.insert(initial);
-        }
-        while remaining != Some(0) {
-            let mut page_query = query.clone();
-            page_query.offset = offset;
-            let page = self.search_gifts(&page_query)?;
-            for item in page.items {
-                results.push(item);
-                if let Some(rem) = remaining.as_mut() {
-                    *rem -= 1;
-                    if *rem == 0 {
-                        return Ok(results);
-                    }
-                }
-            }
-            match page.next_offset {
-                None | Some(0) => return Ok(results),
-                Some(next) => {
-                    if !seen.insert(next) {
-                        return Err(Error::Duplicate);
-                    }
-                    offset = Some(next);
-                }
-            }
-        }
-        Ok(results)
+        self.iter_gifts(query.clone())
+            .take(limit.unwrap_or(usize::MAX))
+            .collect()
     }
-
     fn fetch_item_info(
         &self,
         item_type: ItemType,
@@ -3054,36 +3047,35 @@ impl<'a, T: Transport> CatalogClient<'a, T> {
     }
 }
 
-fn collect_paginated<F>(
-    initial_offset: Option<String>,
-    limit: Option<usize>,
-    mut fetch: F,
-) -> Result<Vec<ListingItem>>
+fn listings<F>(initial: Option<String>, mut fetch: F) -> impl Iterator<Item = Result<ListingItem>>
 where
     F: FnMut(Option<String>) -> Result<(Vec<ListingItem>, Option<String>)>,
 {
-    let mut results = Vec::new();
-    let mut remaining = limit;
-    let mut offset = initial_offset;
-    let mut seen: HashSet<String> = HashSet::new();
-    if let Some(ref initial) = offset {
-        seen.insert(initial.clone());
+    let mut seen = HashSet::new();
+    if let Some(offset) = &initial {
+        seen.insert(offset.clone());
     }
-    while remaining != Some(0) {
-        let (items, following) = fetch(offset)?;
-        for item in items {
-            results.push(item);
-            if let Some(rem) = remaining.as_mut() {
-                *rem -= 1;
-                if *rem == 0 {
-                    return Ok(results);
+    let mut next = Some(initial);
+    let mut items = Vec::new().into_iter();
+    let mut failure = None;
+    std::iter::from_fn(move || loop {
+        if let Some(item) = items.next() {
+            return Some(Ok(item));
+        }
+        if let Some(e) = failure.take() {
+            return Some(Err(e));
+        }
+        let cursor = next.take()?;
+        match fetch(cursor) {
+            Err(e) => return Some(Err(e)),
+            Ok((rows, following)) => {
+                items = rows.into_iter();
+                match next_page_cursor(following, &mut seen) {
+                    Ok(Some(c)) => next = Some(Some(c)),
+                    Ok(None) => {}
+                    Err(e) => failure = Some(e),
                 }
             }
         }
-        offset = next_page_cursor(following, &mut seen)?;
-        if offset.is_none() {
-            return Ok(results);
-        }
-    }
-    Ok(results)
+    })
 }

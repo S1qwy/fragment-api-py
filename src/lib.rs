@@ -25,9 +25,11 @@ pub trait Transport {
 }
 pub mod auth;
 pub mod catalog;
+pub mod chain;
 pub mod client;
 pub mod journal;
 pub mod models;
 pub mod purchases;
+pub mod session;
 pub mod transport;
 pub mod wallet;
